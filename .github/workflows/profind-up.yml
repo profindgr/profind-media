@@ -1,0 +1,39 @@
+# Ελέγχει αν ανοίγει το profind.gr. Αν όχι, ανοίγει issue, και το GitHub στέλνει email στον ιδιοκτήτη.
+name: profind.gr ανοίγει;
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+permissions:
+  issues: write
+concurrency: profind-up
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ok=0
+          for i in 1 2 3; do
+            code=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://profind.gr/health || true)
+            home=$(curl -s -m 20 https://profind.gr/ | grep -c 'Profind' || true)
+            echo "προσπάθεια $i: health $code, αρχική $home"
+            if [ "$code" = 200 ] && [ "$home" -gt 0 ]; then ok=1; break; fi
+            sleep 60
+          done
+          end=$(date -d "$(echo | openssl s_client -servername profind.gr -connect profind.gr:443 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2)" +%s 2>/dev/null || echo 0)
+          days=$(( (end - $(date +%s)) / 86400 ))
+          echo "πιστοποιητικό: $days μέρες"
+          open=$(gh issue list --state open --search 'in:title "Το profind.gr δεν ανοίγει"' --json number --jq '.[0].number // empty')
+          if [ $ok = 0 ] && [ -z "$open" ]; then
+            gh issue create --title 'Το profind.gr δεν ανοίγει' --body "@${GITHUB_REPOSITORY_OWNER} Το profind.gr δεν απάντησε σε τρεις δοκιμές. Γράψε στον Claude: δες"
+          elif [ $ok = 1 ] && [ -n "$open" ]; then
+            gh issue close "$open" --comment "@${GITHUB_REPOSITORY_OWNER} Το profind.gr ανοίγει ξανά."
+          fi
+          if [ $ok = 1 ] && [ "$end" -gt 0 ] && [ $days -lt 10 ]; then
+            c=$(gh issue list --state open --search 'in:title "πιστοποιητικό"' --json number --jq '.[0].number // empty')
+            [ -n "$c" ] || gh issue create --title 'Το πιστοποιητικό του profind.gr λήγει σύντομα' --body "@${GITHUB_REPOSITORY_OWNER} Λήγει σε $days μέρες. Γράψε στον Claude: δες"
+          fi
